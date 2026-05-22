@@ -1,0 +1,239 @@
+// Archet — Prisma schema
+// PostgreSQL + pgvector on Supabase
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+  extensions = [vector]
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum SubscriptionTier {
+  FREE
+  PRO
+  PREMIUM
+}
+
+enum ClothingCategory {
+  TOP
+  BOTTOM
+  DRESS
+  OUTERWEAR
+  SHOES
+  ACCESSORY
+  BAG
+  SWIMWEAR
+  ACTIVEWEAR
+  UNDERWEAR
+  OTHER
+}
+
+enum Season {
+  SPRING
+  SUMMER
+  AUTUMN
+  WINTER
+}
+
+enum Occasion {
+  CASUAL
+  WORK
+  FORMAL
+  SPORT
+  EVENING
+  TRAVEL
+}
+
+enum ItemStatus {
+  PROCESSING
+  READY
+  ERROR
+}
+
+enum ItemOwnership {
+  OWNED
+  WISHLIST
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  COMPLETE
+  FAILED
+}
+
+// ─── User ─────────────────────────────────────────────────────────────────────
+
+model User {
+  id               String           @id
+  email            String           @unique
+  username         String?          @unique
+  displayName      String?
+  avatarUrl        String?
+  subscriptionTier SubscriptionTier @default(FREE)
+  aiCredits        Int              @default(0)
+  styleProfile     Json             @default("{}")
+  stripeCustomerId String?          @unique
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  clothingItems    ClothingItem[]
+  outfits          Outfit[]
+  wardrobeImports  WardrobeImport[]
+  tryOnJobs        TryOnJob[]
+  userPhotos       UserPhoto[]
+
+  @@map("users")
+}
+
+// ─── Clothing Item ────────────────────────────────────────────────────────────
+
+model ClothingItem {
+  id              String           @id @default(cuid())
+  userId          String
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name            String
+  brand           String?
+  category        ClothingCategory
+  subcategory     String?
+
+  colours         String[]         @default([])
+  tags            String[]         @default([])
+  seasons         Season[]         @default([])
+  occasions       Occasion[]       @default([])
+
+  // Owned vs wishlist
+  ownership       ItemOwnership    @default(OWNED)
+
+  imageUrl        String
+  originalImageUrl String?
+  thumbnailUrl    String?
+  blurhash        String?
+
+  sourceUrl       String?
+  price           Decimal?         @db.Decimal(10, 2)
+  currency        String           @default("GBP")
+  retailer        String?
+
+  status          ItemStatus       @default(PROCESSING)
+  aiDescription   String?
+  embedding       Unsupported("vector(512)")?
+  metadata        Json             @default("{}")
+
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  outfitItems     OutfitItem[]
+
+  @@index([userId])
+  @@index([userId, category])
+  @@index([userId, status])
+  @@index([userId, ownership])
+  @@map("clothing_items")
+}
+
+// ─── Outfit ───────────────────────────────────────────────────────────────────
+
+model Outfit {
+  id            String     @id @default(cuid())
+  userId        String
+  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name          String
+  occasions     Occasion[] @default([])
+  seasons       Season[]   @default([])
+  aesthetics    String[]   @default([])
+  notes         String?
+  coverImageUrl String?
+  aiGenerated   Boolean    @default(false)
+  aiPrompt      String?
+  wornCount     Int        @default(0)
+  lastWornAt    DateTime?
+
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  items         OutfitItem[]
+
+  @@index([userId])
+  @@map("outfits")
+}
+
+model OutfitItem {
+  outfitId  String
+  outfit    Outfit       @relation(fields: [outfitId], references: [id], onDelete: Cascade)
+  itemId    String
+  item      ClothingItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  position  Int
+  layer     Int          @default(0)
+
+  @@id([outfitId, itemId])
+  @@map("outfit_items")
+}
+
+// ─── Wardrobe Import ──────────────────────────────────────────────────────────
+
+model WardrobeImport {
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  url            String
+  status         JobStatus @default(PENDING)
+  errorMessage   String?
+  clothingItemId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@map("wardrobe_imports")
+}
+
+// ─── User Photo ───────────────────────────────────────────────────────────────
+
+model UserPhoto {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  imageUrl  String
+  blurhash  String?
+  isPrimary Boolean  @default(false)
+  poseData  Json     @default("{}")
+  createdAt DateTime @default(now())
+  tryOnJobs TryOnJob[]
+
+  @@index([userId])
+  @@map("user_photos")
+}
+
+// ─── Try-On Job ───────────────────────────────────────────────────────────────
+
+model TryOnJob {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userPhotoId   String
+  userPhoto     UserPhoto @relation(fields: [userPhotoId], references: [id])
+  outfitId      String?
+  itemIds       String[]  @default([])
+  status        JobStatus @default(PENDING)
+  resultUrl     String?
+  errorMessage  String?
+  externalJobId String?
+  creditsUsed   Int       @default(1)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@map("try_on_jobs")
+}
